@@ -1,0 +1,60 @@
+name: Generate Contribution Telemetry Snake
+
+on:
+  schedule:
+    - cron: "17 2,14 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/skyline.mjs"
+      - ".github/workflows/snake.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: skyline
+  cancel-in-progress: false
+
+jobs:
+  draw:
+    if: github.repository == 'kalifck/kalifck'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Draw the last year of public activity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          gh api graphql -f user="$GITHUB_REPOSITORY_OWNER" -f query='
+            query($user: String!) {
+              user(login: $user) {
+                contributionsCollection {
+                  contributionCalendar {
+                    weeks { contributionDays { date contributionCount contributionLevel } }
+                  }
+                }
+              }
+            }' | node .github/skyline.mjs > "$RUNNER_TEMP/after-hours.svg"
+
+      - name: Update the artwork on the output branch only
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin output > /dev/null; then
+            git fetch --depth=1 origin refs/heads/output
+            git switch -c output FETCH_HEAD
+          else
+            git switch --orphan output
+          fi
+          cp "$RUNNER_TEMP/after-hours.svg" after-hours.svg
+          git add -- after-hours.svg
+          if ! git diff --cached --quiet; then
+            git commit -m "Refresh the workshop skyline"
+            git push origin HEAD:refs/heads/output
+          fi
